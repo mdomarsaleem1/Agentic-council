@@ -1,93 +1,56 @@
 version: '3.8'
 
 services:
-  postgres:
-    image: postgres:15-alpine
-    container_name: knowledge-twin-postgres
+  # FastAPI backend
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: agentic-council-api
+    ports:
+      - "8000:8000"
     environment:
-      POSTGRES_DB: knowledge_twin
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - LOG_LEVEL=INFO
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ./data:/app/data
+      - ./config:/app/config
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
-  neo4j:
-    image: neo4j:5.14-community
-    container_name: knowledge-twin-neo4j
+  # Streamlit dashboard
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: agentic-council-dashboard
+    command: streamlit run agentic_council/dashboard/app.py --server.port=8501 --server.address=0.0.0.0
+    ports:
+      - "8501:8501"
     environment:
-      NEO4J_AUTH: neo4j/neo4jpassword
-      NEO4J_dbms_memory_pagecache_size: 1G
-      NEO4J_dbms_memory_heap_max__size: 2G
-    ports:
-      - "7474:7474"  # HTTP
-      - "7687:7687"  # Bolt
-    volumes:
-      - neo4j_data:/data
-      - neo4j_logs:/logs
-    healthcheck:
-      test: ["CMD-SHELL", "cypher-shell -u neo4j -p neo4jpassword 'RETURN 1'"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      - API_URL=http://api:8000
+    depends_on:
+      - api
+    restart: unless-stopped
 
-  mongodb:
-    image: mongo:7.0
-    container_name: knowledge-twin-mongodb
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongodb_data:/data/db
-    healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
+  # Redis for caching (optional)
   redis:
     image: redis:7-alpine
-    container_name: knowledge-twin-redis
-    command: redis-server --appendonly yes
+    container_name: agentic-council-redis
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # API Service (uncomment when ready to dockerize)
-  # api:
-  #   build:
-  #     context: .
-  #     dockerfile: docker/Dockerfile.api
-  #   container_name: knowledge-twin-api
-  #   ports:
-  #     - "3000:3000"
-  #   environment:
-  #     - NODE_ENV=development
-  #   env_file:
-  #     - .env
-  #   depends_on:
-  #     - postgres
-  #     - neo4j
-  #     - mongodb
-  #     - redis
-  #   volumes:
-  #     - ./src:/app/src
-  #     - ./node_modules:/app/node_modules
+    restart: unless-stopped
 
 volumes:
-  postgres_data:
-  neo4j_data:
-  neo4j_logs:
-  mongodb_data:
   redis_data:
+
+networks:
+  default:
+    name: agentic-council-network
